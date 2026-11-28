@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS map_levels (
     UNIQUE (region, slot),
     UNIQUE (tower_id, slot)
 );
+ALTER TABLE map_authors ADD COLUMN IF NOT EXISTS display_name text;
 ALTER TABLE map_towers ADD COLUMN IF NOT EXISTS author_id integer NOT NULL DEFAULT 43980711;
 ALTER TABLE map_towers DROP CONSTRAINT IF EXISTS map_towers_name_key;
 CREATE UNIQUE INDEX IF NOT EXISTS map_towers_author_name ON map_towers(author_id, name);
@@ -131,15 +132,17 @@ def catalog():
         levels = db.execute(
             "SELECT gd_id, name, region, tower_id, slot FROM map_levels WHERE author_id = %s ORDER BY slot",
             (author_id,)).fetchall()
-    return {"towers": towers, "levels": levels}
+        author = db.execute("SELECT display_name FROM map_authors WHERE account_id = %s", (author_id,)).fetchone()
+    return {"towers": towers, "levels": levels, "name": author["display_name"] if author else None}
 
 
 @app.get("/v1/maps")
 def maps():
     with connect() as db:
         authors = db.execute("""
-            SELECT account_id, username FROM map_authors AS a
-            WHERE EXISTS (SELECT 1 FROM map_levels WHERE author_id = a.account_id)
+            SELECT account_id, username, display_name FROM map_authors AS a
+            WHERE display_name IS NOT NULL
+               OR EXISTS (SELECT 1 FROM map_levels WHERE author_id = a.account_id)
                OR EXISTS (SELECT 1 FROM map_towers WHERE author_id = a.account_id)
             ORDER BY account_id
         """).fetchall()
@@ -283,4 +286,15 @@ def publish_profile():
             INSERT INTO map_profiles(account_id, gems) VALUES (%s, %s)
             ON CONFLICT (account_id) DO UPDATE SET gems = EXCLUDED.gems
         """, (account_id, gems))
+    return {"ok": True}
+
+
+@app.post("/v1/map-name")
+def rename_map():
+    author_id, username = verified_account()
+    name = read_name(edit_body())
+    with connect() as db:
+        register_author(db, author_id, username)
+        db.execute("UPDATE map_authors SET display_name = %s WHERE account_id = %s",
+                   (name, author_id))
     return {"ok": True}
