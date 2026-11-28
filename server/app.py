@@ -16,6 +16,11 @@ ARGON_VERIFY = "https://argon.globed.dev/v2/token/validate"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.'!-]{0,23}")
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS map_authors (
+    account_id integer PRIMARY KEY,
+    username text NOT NULL
+);
+INSERT INTO map_authors(account_id, username) VALUES (43980711, 'PerfectPython5') ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS map_profiles (
     account_id integer PRIMARY KEY,
     gems integer NOT NULL CHECK (gems BETWEEN 0 AND 2147483647)
@@ -34,6 +39,18 @@ CREATE TABLE IF NOT EXISTS map_levels (
     UNIQUE (region, slot),
     UNIQUE (tower_id, slot)
 );
+ALTER TABLE map_towers ADD COLUMN IF NOT EXISTS author_id integer NOT NULL DEFAULT 43980711;
+ALTER TABLE map_towers DROP CONSTRAINT IF EXISTS map_towers_name_key;
+CREATE UNIQUE INDEX IF NOT EXISTS map_towers_author_name ON map_towers(author_id, name);
+ALTER TABLE map_levels ADD COLUMN IF NOT EXISTS author_id integer NOT NULL DEFAULT 43980711;
+ALTER TABLE map_levels DROP CONSTRAINT IF EXISTS map_levels_region_slot_key;
+CREATE UNIQUE INDEX IF NOT EXISTS map_levels_author_region_slot ON map_levels(author_id, region, slot);
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'map_levels_author_level' AND conrelid = 'map_levels'::regclass) THEN
+        ALTER TABLE map_levels DROP CONSTRAINT map_levels_pkey;
+        ALTER TABLE map_levels ADD CONSTRAINT map_levels_author_level PRIMARY KEY (author_id, gd_id);
+    END IF;
+END $$;
 """
 
 
@@ -75,12 +92,17 @@ def verified_account():
     account_id = account.get("account_id") if isinstance(account, dict) else None
     if type(account_id) is not int or not 1 <= account_id <= 2147483647:
         abort(401, "Argon did not return a valid account.")
-    return account_id
+    username = account.get("username")
+    if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9_]{1,24}", username):
+        username = f"Player {account_id}"
+    return account_id, username
 
 
-def require_owner():
-    if verified_account() != OWNER_ID:
-        abort(403, "Only PerfectPython5 can edit the catalog.")
+def register_author(db, author_id, username):
+    db.execute("""
+        INSERT INTO map_authors(account_id, username) VALUES (%s, %s)
+        ON CONFLICT (account_id) DO UPDATE SET username = EXCLUDED.username
+    """, (author_id, username))
 
 
 def read_name(data):
@@ -99,26 +121,45 @@ def health():
 
 @app.get("/v1/catalog")
 def catalog():
+    author_id = request.args.get("author", OWNER_ID, type=int)
+    if not 1 <= author_id <= 2147483647:
+        abort(400, "Invalid map author.")
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        towers = db.execute("SELECT id, name FROM map_towers ORDER BY id").fetchall()
-        levels = db.execute("SELECT gd_id, name, region, tower_id, slot FROM map_levels ORDER BY slot").fetchall()
+        towers = db.execute(
+            "SELECT id, name FROM map_towers WHERE author_id = %s ORDER BY id", (author_id,)).fetchall()
+        levels = db.execute(
+            "SELECT gd_id, name, region, tower_id, slot FROM map_levels WHERE author_id = %s ORDER BY slot",
+            (author_id,)).fetchall()
     return {"towers": towers, "levels": levels}
+
+
+@app.get("/v1/maps")
+def maps():
+    with connect() as db:
+        authors = db.execute("""
+            SELECT account_id, username FROM map_authors AS a
+            WHERE EXISTS (SELECT 1 FROM map_levels WHERE author_id = a.account_id)
+               OR EXISTS (SELECT 1 FROM map_towers WHERE author_id = a.account_id)
+            ORDER BY account_id
+        """).fetchall()
+    return {"maps": authors}
 
 
 @app.post("/v1/towers")
 def add_tower():
-    require_owner()
+    author_id, username = verified_account()
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         abort(400, "Enter a tower name.")
     name = read_name(data)
     with connect() as db:
         db.execute("LOCK TABLE map_towers IN SHARE ROW EXCLUSIVE MODE")
-        if db.execute("SELECT count(*) AS total FROM map_towers").fetchone()["total"] >= 30:
+        register_author(db, author_id, username)
+        if db.execute("SELECT count(*) AS total FROM map_towers WHERE author_id = %s", (author_id,)).fetchone()["total"] >= 30:
             abort(409, "The catalog already has 30 towers.")
-        row = db.execute("INSERT INTO map_towers(name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING id, name",
-                         (name,)).fetchone()
+        row = db.execute("INSERT INTO map_towers(name, author_id) VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING id, name",
+                         (name, author_id)).fetchone()
         if row is None:
             abort(409, "A tower already has this name.")
     return row, 201
@@ -126,7 +167,7 @@ def add_tower():
 
 @app.post("/v1/levels")
 def add_level():
-    require_owner()
+    author_id, username = verified_account()
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         abort(400, "Enter the level details.")
@@ -141,20 +182,22 @@ def add_level():
         abort(400, "Choose a region or a tower.")
     with connect() as db:
         db.execute("LOCK TABLE map_levels IN SHARE ROW EXCLUSIVE MODE")
+        register_author(db, author_id, username)
         if tower_id is not None:
-            if db.execute("SELECT 1 FROM map_towers WHERE id = %s", (tower_id,)).fetchone() is None:
+            if db.execute("SELECT 1 FROM map_towers WHERE id = %s AND author_id = %s",
+                          (tower_id, author_id)).fetchone() is None:
                 abort(404, "This tower does not exist.")
             occupied = db.execute("SELECT slot FROM map_levels WHERE tower_id = %s", (tower_id,))
         else:
-            occupied = db.execute("SELECT slot FROM map_levels WHERE region = %s", (region,))
+            occupied = db.execute("SELECT slot FROM map_levels WHERE region = %s AND author_id = %s", (region, author_id))
         slots = {row["slot"] for row in occupied}
         slot = next((i for i in range(3) if i not in slots), None)
         if slot is None:
             abort(409, "This region or tower already has three levels.")
         row = db.execute("""
-            INSERT INTO map_levels(gd_id, name, region, tower_id, slot)
-            VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING gd_id
-        """, (gd_id, name, region, tower_id, slot)).fetchone()
+            INSERT INTO map_levels(gd_id, name, region, tower_id, slot, author_id)
+            VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING gd_id
+        """, (gd_id, name, region, tower_id, slot, author_id)).fetchone()
         if row is None:
             abort(409, "This level is already on the map.")
     return row, 201
@@ -169,18 +212,18 @@ def edit_body():
 
 @app.post("/v1/level-edit/<int:level_id>")
 def edit_level(level_id):
-    require_owner()
+    author_id, username = verified_account()
     data = edit_body()
     action = data.get("action")
     with connect() as db:
         db.execute("LOCK TABLE map_levels IN SHARE ROW EXCLUSIVE MODE")
-        current = db.execute("SELECT * FROM map_levels WHERE gd_id = %s", (level_id,)).fetchone()
+        current = db.execute("SELECT * FROM map_levels WHERE gd_id = %s AND author_id = %s", (level_id, author_id)).fetchone()
         if current is None:
             abort(404, "This level is no longer on the map.")
         if action == "remove":
-            db.execute("DELETE FROM map_levels WHERE gd_id = %s", (level_id,))
+            db.execute("DELETE FROM map_levels WHERE gd_id = %s AND author_id = %s", (level_id, author_id))
         elif action == "rename":
-            db.execute("UPDATE map_levels SET name = %s WHERE gd_id = %s", (read_name(data), level_id))
+            db.execute("UPDATE map_levels SET name = %s WHERE gd_id = %s AND author_id = %s", (read_name(data), level_id, author_id))
         elif action == "move":
             slot = data.get("slot")
             if type(slot) is not int or not 0 <= slot < 3:
@@ -188,20 +231,20 @@ def edit_level(level_id):
             if slot == current["slot"]:
                 return {"ok": True}
             if current["tower_id"] is None:
-                target = db.execute("SELECT * FROM map_levels WHERE region = %s AND slot = %s",
-                                    (current["region"], slot)).fetchone()
+                target = db.execute("SELECT * FROM map_levels WHERE region = %s AND slot = %s AND author_id = %s",
+                                    (current["region"], slot, author_id)).fetchone()
             else:
                 target = db.execute("SELECT * FROM map_levels WHERE tower_id = %s AND slot = %s",
                                     (current["tower_id"], slot)).fetchone()
             if target:
-                db.execute("DELETE FROM map_levels WHERE gd_id = %s", (target["gd_id"],))
-            db.execute("UPDATE map_levels SET slot = %s WHERE gd_id = %s", (slot, level_id))
+                db.execute("DELETE FROM map_levels WHERE gd_id = %s AND author_id = %s", (target["gd_id"], author_id))
+            db.execute("UPDATE map_levels SET slot = %s WHERE gd_id = %s AND author_id = %s", (slot, level_id, author_id))
             if target:
                 db.execute("""
-                    INSERT INTO map_levels (gd_id, name, region, tower_id, slot)
-                    VALUES (%s, %s, %s, %s, %s)
+                    INSERT INTO map_levels (gd_id, name, region, tower_id, slot, author_id)
+                    VALUES (%s, %s, %s, %s, %s, %s)
                 """, (target["gd_id"], target["name"], target["region"],
-                      target["tower_id"], current["slot"]))
+                      target["tower_id"], current["slot"], author_id))
         else:
             abort(400, "Unknown edit.")
     return {"ok": True}
@@ -209,12 +252,12 @@ def edit_level(level_id):
 
 @app.post("/v1/tower-edit/<int:tower_id>")
 def edit_tower(tower_id):
-    require_owner()
+    author_id, username = verified_account()
     data = edit_body()
     with connect() as db:
         try:
-            row = db.execute("UPDATE map_towers SET name = %s WHERE id = %s RETURNING id",
-                             (read_name(data), tower_id)).fetchone()
+            row = db.execute("UPDATE map_towers SET name = %s WHERE id = %s AND author_id = %s RETURNING id",
+                             (read_name(data), tower_id, author_id)).fetchone()
         except psycopg.errors.UniqueViolation:
             abort(409, "A tower already has this name.")
         if row is None:
@@ -231,7 +274,7 @@ def get_profile(account_id):
 
 @app.post("/v1/profile")
 def publish_profile():
-    account_id = verified_account()
+    account_id, _ = verified_account()
     gems = edit_body().get("gems")
     if type(gems) is not int or not 0 <= gems <= 2147483647:
         abort(400, "Invalid gem balance.")
