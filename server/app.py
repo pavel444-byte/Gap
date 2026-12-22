@@ -86,12 +86,21 @@ def connect():
 
 
 def initialize():
+    """Validate the existing catalog database without modifying it."""
     with connect() as db:
-        if writes_frozen():
-            # A frozen startup must not run the catalog's DDL or seed writes.
-            db.execute("SELECT 1 FROM map_towers LIMIT 1")
-        else:
-            db.execute(SCHEMA)
+        db.execute("SET TRANSACTION READ ONLY")
+        db.execute("SET LOCAL statement_timeout = '5s'")
+        # LIMIT 0 resolves the required relations and columns and checks read
+        # privileges, without fetching rows or running DDL / seed statements.
+        db.execute("""
+            SELECT a.account_id, a.username, a.display_name,
+                   p.account_id, p.gems,
+                   t.id, t.name, t.author_id,
+                   l.gd_id, l.name, l.region, l.tower_id, l.slot, l.author_id
+            FROM map_authors AS a CROSS JOIN map_profiles AS p
+            CROSS JOIN map_towers AS t CROSS JOIN map_levels AS l
+            LIMIT 0
+        """)
 
 
 @app.before_request
