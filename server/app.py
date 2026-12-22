@@ -86,12 +86,21 @@ def connect():
 
 
 def initialize():
+    """Validate the existing catalog database without modifying it."""
     with connect() as db:
-        if writes_frozen():
-            # A frozen startup must not run the catalog's DDL or seed writes.
-            db.execute("SELECT 1 FROM map_towers LIMIT 1")
-        else:
-            db.execute(SCHEMA)
+        db.execute("SET TRANSACTION READ ONLY")
+        db.execute("SET LOCAL statement_timeout = '5s'")
+        # LIMIT 0 resolves the required relations and columns and checks read
+        # privileges, without fetching rows or running DDL / seed statements.
+        db.execute("""
+            SELECT a.account_id, a.username, a.display_name,
+                   p.account_id, p.gems,
+                   t.id, t.name, t.author_id,
+                   l.gd_id, l.name, l.region, l.tower_id, l.slot, l.author_id
+            FROM map_authors AS a CROSS JOIN map_profiles AS p
+            CROSS JOIN map_towers AS t CROSS JOIN map_levels AS l
+            LIMIT 0
+        """)
 
 
 @app.before_request
@@ -186,14 +195,35 @@ def catalog():
 
 @app.get("/v1/maps")
 def maps():
+    queries = request.args.getlist("q")
+    if queries:
+        if len(queries) != 1 or len(queries[0]) > 64:
+            abort(400, "Enter one map search term (1–64 characters).")
+        query = queries[0].strip()
+        if not query or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in queries[0]):
+            abort(400, "Enter one map search term (1–64 characters).")
     with connect() as db:
-        authors = db.execute("""
-            SELECT account_id, username, display_name FROM map_authors AS a
-            WHERE display_name IS NOT NULL
-               OR EXISTS (SELECT 1 FROM map_levels WHERE author_id = a.account_id)
-               OR EXISTS (SELECT 1 FROM map_towers WHERE author_id = a.account_id)
-            ORDER BY account_id
-        """).fetchall()
+        if queries:
+            db.execute("SET TRANSACTION READ ONLY")
+            db.execute("SET LOCAL statement_timeout = '2s'")
+            authors = db.execute("""
+                SELECT account_id, username, display_name FROM map_authors AS a
+                WHERE (strpos(lower(username), lower(%s)) > 0
+                    OR strpos(lower(display_name), lower(%s)) > 0)
+                  AND (display_name IS NOT NULL
+                    OR EXISTS (SELECT 1 FROM map_levels WHERE author_id = a.account_id)
+                    OR EXISTS (SELECT 1 FROM map_towers WHERE author_id = a.account_id))
+                ORDER BY account_id
+                LIMIT 25
+            """, (query, query)).fetchall()
+        else:
+            authors = db.execute("""
+                SELECT account_id, username, display_name FROM map_authors AS a
+                WHERE display_name IS NOT NULL
+                   OR EXISTS (SELECT 1 FROM map_levels WHERE author_id = a.account_id)
+                   OR EXISTS (SELECT 1 FROM map_towers WHERE author_id = a.account_id)
+                ORDER BY account_id
+            """).fetchall()
     return {"maps": authors}
 
 
