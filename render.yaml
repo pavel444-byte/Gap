@@ -13,6 +13,16 @@ services:
         fromDatabase:
           name: perfectpython5-map-catalog
           property: connectionString
+      # Retain the original Render DATABASE_URL for safe rollback.
+      # Neon credentials and migration controls are supplied in the service environment.
+      - key: MAP_NEON_DATABASE_URL
+        sync: false
+      - key: MAP_NEON_EXPECTED_HOST
+        sync: false
+      - key: MAP_BACKEND
+        sync: false
+      - key: MAP_WRITE_FREEZE
+        sync: false
 databases:
   - name: perfectpython5-map-catalog
     plan: free
