@@ -55,13 +55,61 @@ END $$;
 """
 
 
+def writes_frozen():
+    # Fail closed on new deployment until an operator explicitly opens writes.
+    return os.environ.get("MAP_WRITE_FREEZE", "true").lower() != "false"
+
+
+def catalog_backend():
+    backend = os.environ.get("MAP_BACKEND", "render")
+    if backend not in ("render", "neon"):
+        raise RuntimeError("Invalid catalog backend configuration")
+    return backend
+
+
 def connect():
-    return psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10, row_factory=dict_row)
+    backend = catalog_backend()
+    if backend == "render":
+        url = os.environ["DATABASE_URL"]
+        tls = {}
+    else:
+        url = os.environ["MAP_NEON_DATABASE_URL"]
+        params = psycopg.conninfo.conninfo_to_dict(url)
+        host = os.environ.get("MAP_NEON_EXPECTED_HOST", "")
+        if not host.endswith(".neon.tech") or params.get("host") != host or params.get("dbname") != "neondb":
+            raise RuntimeError("Unexpected Neon catalog destination")
+        tls = {"sslmode": "verify-full", "sslrootcert": "/etc/ssl/certs/ca-certificates.crt"}
+    db = psycopg.connect(url, connect_timeout=10, row_factory=dict_row, **tls)
+    if writes_frozen():
+        db.read_only = True
+    return db
 
 
 def initialize():
     with connect() as db:
-        db.execute(SCHEMA)
+        if writes_frozen():
+            # A frozen startup must not run the catalog's DDL or seed writes.
+            db.execute("SELECT 1 FROM map_towers LIMIT 1")
+        else:
+            db.execute(SCHEMA)
+
+
+@app.before_request
+def freeze_catalog_writes():
+    if writes_frozen() and request.url_rule is not None and request.method not in ("GET", "HEAD", "OPTIONS"):
+        response = jsonify(error="The catalog is temporarily read-only for database maintenance.")
+        response.status_code = 503
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+
+@app.after_request
+def catalog_health_headers(response):
+    if request.endpoint == "health":
+        response.headers["X-Map-Write-Freeze"] = "1" if writes_frozen() else "0"
+        response.headers["X-Map-Catalog-Backend"] = catalog_backend()
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.errorhandler(HTTPException)
