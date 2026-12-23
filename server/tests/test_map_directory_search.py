@@ -56,8 +56,11 @@ with tempfile.TemporaryDirectory(prefix="gap-maps-qa-") as t:
         if before:
             for path in ("/v1/maps","/v1/maps?source=legacy","/health","/v1/catalog?author=3"):
                 assert before.get(path).data==after.get(path).data
-        def search(term):
-            r=after.get("/v1/maps?"+urlencode({"q":term}))
+        def search(term, cursor=None):
+            params={"q":term}
+            if cursor is not None:
+                params["after"]=cursor
+            r=after.get("/v1/maps?"+urlencode(params))
             assert r.status_code==200,(term,r.status_code,r.json)
             assert set(r.json)=={"maps"}
             return [i["account_id"] for i in r.json["maps"]]
@@ -68,7 +71,15 @@ with tempfile.TemporaryDirectory(prefix="gap-maps-qa-") as t:
         assert search("onlylevel")==[6]
         assert search("%")==[4] and search("_")==[4]
         assert search("quote's")==[7]
-        assert search(" Archive ")==list(range(100,125))
+        first=search(" Archive ")
+        assert first==list(range(100,125))
+        second=search(" Archive ",first[-1])
+        assert first+second==list(range(100,130))
+        assert search("Archive",second[-1])==[]
+        assert search("Archive",2147483647)==[]
+        assert search("alpha",1)==[5]
+        for cursor in ("","0","-1","abc","1.2","2147483648","12345678901","1&after=2"):
+            assert after.get("/v1/maps?q=Archive&after="+cursor).status_code==400,cursor
         assert search("nonexistent")==[]
         for path in ("/v1/maps?q=", "/v1/maps?q=++", "/v1/maps?q=a&q=b",
                      "/v1/maps?q=%00", "/v1/maps?q=%09a","/v1/maps?q=a%0A",
