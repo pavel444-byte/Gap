@@ -195,6 +195,7 @@ def catalog():
 
 @app.get("/v1/maps")
 def maps():
+    """For search, repeat q with after=<last account_id> to get the next 25 matches."""
     queries = request.args.getlist("q")
     if queries:
         if len(queries) != 1 or len(queries[0]) > 64:
@@ -202,20 +203,29 @@ def maps():
         query = queries[0].strip()
         if not query or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in queries[0]):
             abort(400, "Enter one map search term (1–64 characters).")
+        cursors = request.args.getlist("after")
+        after = None
+        if cursors:
+            if len(cursors) != 1 or not re.fullmatch(r"[1-9][0-9]{0,9}", cursors[0]):
+                abort(400, "Enter one valid account ID for after.")
+            after = int(cursors[0])
+            if after > 2147483647:
+                abort(400, "Enter one valid account ID for after.")
     with connect() as db:
         if queries:
             db.execute("SET TRANSACTION READ ONLY")
             db.execute("SET LOCAL statement_timeout = '2s'")
             authors = db.execute("""
                 SELECT account_id, username, display_name FROM map_authors AS a
-                WHERE (strpos(lower(username), lower(%s)) > 0
+                WHERE (%s OR account_id > %s)
+                  AND (strpos(lower(username), lower(%s)) > 0
                     OR strpos(lower(display_name), lower(%s)) > 0)
                   AND (display_name IS NOT NULL
                     OR EXISTS (SELECT 1 FROM map_levels WHERE author_id = a.account_id)
                     OR EXISTS (SELECT 1 FROM map_towers WHERE author_id = a.account_id))
                 ORDER BY account_id
                 LIMIT 25
-            """, (query, query)).fetchall()
+            """, (after is None, after, query, query)).fetchall()
         else:
             authors = db.execute("""
                 SELECT account_id, username, display_name FROM map_authors AS a
