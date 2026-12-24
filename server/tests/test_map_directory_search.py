@@ -95,6 +95,23 @@ with tempfile.TemporaryDirectory(prefix="gap-maps-qa-") as t:
                      "/v1/maps?q=%00", "/v1/maps?q=%09a","/v1/maps?q=a%0A",
                      "/v1/maps?q="+("x"*65)):
             assert after.get(path).status_code==400,path
+        page=after.get("/maps?q=Archive")
+        assert page.status_code==200 and b'q=Archive&amp;after=124' in page.data
+        assert b'Archive 25' not in page.data
+        last=after.get("/maps?q=Archive&after=124")
+        assert b'Archive 25' in last.data and b'Next maps' not in last.data
+        assert b'No maps found' in after.get("/maps?q=nonexistent").data
+        for path in ("/maps?ids=", "/v1/maps/compare?ids="):
+            for invalid in ("", "1,1", "1,3,4,5", "0", "-1", "2147483648", "a", "1&ids=3"):
+                assert after.get(path+invalid).status_code==400,invalid
+            hidden=after.get(path+"2")
+            unknown=after.get(path+"999")
+            assert hidden.status_code==200 and hidden.data==unknown.data
+            assert b"alphaHidden" not in hidden.data
+        compared=after.get("/v1/maps/compare?ids=6,2,3").json["maps"]
+        assert compared==[
+            dict(account_id=6, username="OnlyLevel", display_name=None, levels=1, towers=0),
+            dict(account_id=3, username="EchoPlayer", display_name=None, levels=0, towers=1)]
         assert after.post("/v1/map-name",json={"name":"Synthetic"}).status_code==503
 
         # Also prove search itself makes the transaction read-only with writes globally enabled.

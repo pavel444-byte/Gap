@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compare &amp; Shortlist · The Map</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='maps.css') }}">
+<script defer src="{{ url_for('static', filename='maps.js') }}"></script>
+<main>
+  <header><strong>◈ &nbsp; THE MAP</strong><a href="{{ '/maps' if shared is not none else '' }}#results">Browse maps ↓</a></header>
+  <h1>Compare &amp; Shortlist</h1>
+  <section aria-labelledby="selection">
+    {% if shared is not none %}
+      <h2 id="selection">Shared comparison</h2>
+      <p>Your own shortlist stays unchanged. <a href="/maps">Open my shortlist</a></p>
+      <div class="grid">
+      {% for item in shared %}
+        <article><h3>{{ item.display_name or item.username }}</h3>By {{ item.username }}
+          <p>Levels {{ item.levels }} · Towers {{ item.towers }}</p>
+        </article>
+      {% endfor %}
+      </div>
+      {% if shared|length < request.args.ids.split(',')|length %}<p>Some maps are unavailable.</p>{% endif %}
+    {% else %}
+      <div class="bar"><h2 id="selection">My shortlist</h2><button id="copy" hidden>Copy comparison link</button></div>
+      <p id="note">Choose up to three maps. Saved on this device.</p>
+      <div class="grid" id="cards"></div>
+      <p id="status" role="status"></p>
+      <input hidden id="link" readonly aria-label="Comparison link">
+      <noscript>Enable JavaScript to save and compare maps.</noscript>
+    {% endif %}
+  </section>
+  {% if shared is none %}
+  <h2 id="results" tabindex="-1">Public maps</h2>
+  <form action="/maps#results" role="search">
+    <input type="search" aria-label="Map or creator" name="q" value="{{ query or '' }}" placeholder="Map or creator" required pattern=".*\S.*" maxlength="64">
+    <button>Search</button>
+  </form>
+  {% if query or after %}<p><a href="/maps#results">All maps</a>
+    {% if after and query %} · <a href="{{ url_for('workspace', q=query) }}#results">First results</a>{% endif %}</p>{% endif %}
+  {% for item in rows %}
+    <div class="row">
+      <div><b>{{ item.display_name or item.username }}</b><small>By {{ item.username }}</small></div>
+      <button data-id="{{ item.account_id }}" disabled>+ Add</button>
+    </div>
+  {% else %}<p>No maps found. Try another name or creator.</p>{% endfor %}
+  {% if more %}<a class="next" href="{{ url_for('workspace', q=query, after=rows[-1].account_id) }}#results">Next maps →</a>{% endif %}
+  {% endif %}
+</main>
+</html>
