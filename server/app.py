@@ -6,7 +6,7 @@ import psycopg
 from psycopg.rows import dict_row
 import requests
 from flask import Flask, abort, jsonify, render_template, request
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import BadRequest, HTTPException
 
 app = Flask(__name__, root_path=os.path.dirname(os.path.abspath(__file__)))
 app.config["MAX_CONTENT_LENGTH"] = 4096
@@ -277,14 +277,20 @@ def compare_maps():
 
 @app.get("/maps")
 def workspace():
-    query, after = directory_filters(browse=True)
-    shared = comparison() if "ids" in request.args else None
-    rows = directory(query, after, 26) if shared is None else []
-    return render_template("maps.html", rows=rows[:25], query=query, after=after,
-                           more=len(rows) > 25, shared=shared), {
+    headers = {
         "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
         "Content-Security-Policy": "default-src 'self'; base-uri 'none'; frame-ancestors 'none'",
     }
+    try:
+        query, after = directory_filters(browse=True)
+        shared = comparison() if "ids" in request.args else None
+    except BadRequest:
+        if "ids" not in request.args:
+            raise
+        return render_template("maps.html", shared=[], invalid_link=True), 400, headers
+    rows = directory(query, after, 26) if shared is None else []
+    return render_template("maps.html", rows=rows[:25], query=query, after=after,
+                           more=len(rows) > 25, shared=shared), headers
 
 
 @app.post("/v1/towers")

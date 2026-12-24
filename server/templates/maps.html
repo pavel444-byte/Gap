@@ -19,7 +19,11 @@
         </article>
       {% endfor %}
       </div>
-      {% if shared|length < request.args.ids.split(',')|length %}<p>Some maps are unavailable.</p>{% endif %}
+      {% if invalid_link %}
+        <p>This comparison link is invalid. Ask the sender for a new link or browse public maps.</p>
+      {% elif shared|length < request.args.ids.split(',')|length %}
+        <p>Some maps are unavailable.</p>
+      {% endif %}
     {% else %}
       <div class="bar"><h2 id="selection">My shortlist</h2><button id="copy" hidden>Copy comparison link</button></div>
       <p id="note">Choose up to three maps. Saved on this device.</p>
