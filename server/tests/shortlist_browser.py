@@ -28,7 +28,7 @@ with sync_playwright() as playwright:
     expect(page.locator("article")).to_have_count(1)
     expect(page.locator("[data-id='3']")).to_be_enabled()
 
-    # Delay a real response until a newer storage event has finished rendering.
+    # Hold a real response while focus or the saved selection changes.
     page.evaluate("""() => {
         const realFetch = window.fetch;
         window.fetch = async (...args) => {
@@ -40,6 +40,20 @@ with sync_playwright() as playwright:
             return {ok: true, json: async () => data};
         };
     }""")
+    add = page.locator("[data-id='3']")
+    search = page.get_by_role("searchbox")
+    for move_focus in (False, True):
+        add.press("Enter")
+        expect(page.locator("body")).to_have_attribute("data-phase", "held")
+        if move_focus:
+            search.click()
+        page.evaluate("window.release()")
+        expect(page.locator("body")).to_have_attribute("data-phase", "done")
+        expect(page.locator("article").last).to_contain_text("EchoPlayer")
+        assert saved() == [1, 3]
+        expect(search if move_focus else add).to_be_focused(timeout=1000)
+        add.click()  # Remove before the next case.
+
     for action in ("add", "restore"):
         page.evaluate("() => { window.release = null; delete document.body.dataset.phase; }")
         if action == "add":
