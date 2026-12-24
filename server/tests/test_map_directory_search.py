@@ -101,6 +101,12 @@ with tempfile.TemporaryDirectory(prefix="gap-maps-qa-") as t:
         last=after.get("/maps?q=Archive&after=124")
         assert b'Archive 25' in last.data and b'Next maps' not in last.data
         assert b'No maps found' in after.get("/maps?q=nonexistent").data
+        broken=after.get("/maps?ids=1,")
+        assert broken.status_code==400 and broken.mimetype=="text/html"
+        assert b'comparison link is invalid' in broken.data and b'href="/maps">Open my shortlist</a>' in broken.data
+        assert b'Cobalt Ruins' not in broken.data
+        api=after.get("/v1/maps/compare?ids=1,")
+        assert api.status_code==400 and api.json=={"error":"Choose one to three maps."}
         for path in ("/maps?ids=", "/v1/maps/compare?ids="):
             for invalid in ("", "1,1", "1,3,4,5", "0", "-1", "2147483648", "a", "1&ids=3"):
                 assert after.get(path+invalid).status_code==400,invalid
