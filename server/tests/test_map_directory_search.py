@@ -52,7 +52,12 @@ with tempfile.TemporaryDirectory(prefix="gap-maps-qa-") as t:
         assert [v["account_id"] for v in legacy.json["maps"]]==[1,3,4,5,6,7]+list(range(100,130))
         assert legacy.data==after.get("/v1/maps?source=legacy").data
         assert after.get("/health").status_code==200
-        assert after.get("/v1/catalog?author=3").status_code==200
+        assert after.get("/v1/catalog").data==after.get(f"/v1/catalog?author={patch.OWNER_ID}").data
+        assert after.get("/v1/catalog?author=3").json["towers"][0]["name"]=="Fixture Tower"
+        assert after.get("/v1/catalog?author=001").json["name"]=="Cobalt Ruins"
+        for value in ("", "oops", "7.5", "1_2", "0", "-1", "2147483648", "3&author=1"):
+            response=after.get("/v1/catalog?author="+value)
+            assert response.status_code==400 and response.json=={"error":"Invalid map author."},value
         if before:
             for path in ("/v1/maps","/v1/maps?source=legacy","/health","/v1/catalog?author=3"):
                 assert before.get(path).data==after.get(path).data

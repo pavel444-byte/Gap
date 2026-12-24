@@ -179,9 +179,14 @@ def health():
 
 @app.get("/v1/catalog")
 def catalog():
-    author_id = request.args.get("author", OWNER_ID, type=int)
-    if not 1 <= author_id <= 2147483647:
-        abort(400, "Invalid map author.")
+    authors = request.args.getlist("author")
+    author_id = OWNER_ID
+    if authors:
+        if len(authors) != 1 or not re.fullmatch(r"[0-9]{1,10}", authors[0]):
+            abort(400, "Invalid map author.")
+        author_id = int(authors[0])
+        if not 1 <= author_id <= 2147483647:
+            abort(400, "Invalid map author.")
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         towers = db.execute(
