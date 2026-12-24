@@ -284,9 +284,10 @@ def workspace():
     try:
         query, after = directory_filters(browse=True)
         shared = comparison() if "ids" in request.args else None
-    except BadRequest:
+    except BadRequest as error:
         if "ids" not in request.args:
-            raise
+            return render_template("maps.html", rows=[], shared=None,
+                                   search_error=error.description), 400, headers
         return render_template("maps.html", shared=[], invalid_link=True), 400, headers
     rows = directory(query, after, 26) if shared is None else []
     return render_template("maps.html", rows=rows[:25], query=query, after=after,
