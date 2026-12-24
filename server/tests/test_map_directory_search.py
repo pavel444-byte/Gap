@@ -135,6 +135,20 @@ with tempfile.TemporaryDirectory(prefix="gap-maps-qa-") as t:
         assert legacy.data==after.get("/v1/maps").data
         if before:
             assert len(before.get("/v1/maps?q=nonexistent").json["maps"])>25
+        # Optional real-browser checks using a Python interpreter with Playwright installed.
+        if browser_python := os.environ.get("FIXTURE_BROWSER_PYTHON"):
+            from threading import Thread
+            from werkzeug.serving import make_server
+            with psycopg.connect(host="127.0.0.1", port=port, user="fixture_admin", dbname="postgres") as c:
+                c.execute("INSERT INTO map_authors(account_id, username, display_name) VALUES (8,%s,%s)",
+                          ('<svg onload="alert(1)">', '<img src=x onerror="alert(2)">'))
+            with make_server("127.0.0.1", 0, patch.app) as http:
+                Thread(target=http.serve_forever, daemon=True).start()
+                try:
+                    subprocess.run([browser_python, root/"tests"/"shortlist_browser.py",
+                                    str(http.server_port)], check=True, timeout=60)
+                finally:
+                    http.shutdown()
         print("PASS: real PG18 + exact Flask routes; legacy bytes unchanged, literal filters, hidden row excluded, limit 25, read-only transaction and 2s timeout, seven invalid queries rejected")
     finally:
         command(server/"pg_ctl","-D",pg,"-m","fast","-w","stop")
