@@ -123,6 +123,10 @@ if (cards) {
       const selected = items.find(item => item.account_id === id);
       if (selected) return change(selected, false);
       const request = ++generation;
+      // Disabling the active button drops focus. Respect any later focus choice.
+      let restoreFocus = document.activeElement === button;
+      const focusMoved = () => { restoreFocus = false; };
+      document.addEventListener("focusin", focusMoved, {once: true});
       pending = true;
       render();
       try {
@@ -133,10 +137,13 @@ if (cards) {
       } catch {
         if (request === generation) statusLine.textContent = "Could not add this map. Try again.";
       } finally {
+        document.removeEventListener("focusin", focusMoved);
         if (request === generation) {
           pending = false;
           render();
-          button.focus({preventScroll: true});
+          if (restoreFocus && document.activeElement === document.body) {
+            button.focus({preventScroll: true});
+          }
         }
       }
     };
