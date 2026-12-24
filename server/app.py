@@ -5,10 +5,10 @@ from contextlib import closing
 import psycopg
 from psycopg.rows import dict_row
 import requests
-from flask import Flask, abort, jsonify, request
+from flask import Flask, abort, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 
-app = Flask(__name__)
+app = Flask(__name__, root_path=os.path.dirname(os.path.abspath(__file__)))
 app.config["MAX_CONTENT_LENGTH"] = 4096
 OWNER_ID = 43980711
 OWNER_NAME = "PerfectPython5"
@@ -198,50 +198,93 @@ def catalog():
     return {"towers": towers, "levels": levels, "name": author["display_name"] if author else None}
 
 
+PUBLIC_MAP = """
+    (a.display_name IS NOT NULL
+     OR EXISTS (SELECT 1 FROM map_levels WHERE author_id = a.account_id)
+     OR EXISTS (SELECT 1 FROM map_towers WHERE author_id = a.account_id))
+"""
+
+
+def directory_filters(*, browse=False):
+    queries = request.args.getlist("q")
+    cursors = request.args.getlist("after")
+    if cursors and not queries and not browse:
+        abort(400, "Include a map search term (q) with after.")
+    if not queries and not cursors:
+        return None, None
+    if queries and (len(queries) != 1 or len(queries[0]) > 64):
+        abort(400, "Enter one map search term (1–64 characters).")
+    query = queries[0].strip() if queries else None
+    if queries and (not query or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in queries[0])):
+        abort(400, "Enter one map search term (1–64 characters).")
+    after = None
+    if cursors:
+        if len(cursors) != 1 or not re.fullmatch(r"[1-9][0-9]{0,9}", cursors[0]):
+            abort(400, "Enter one valid account ID for after.")
+        after = int(cursors[0])
+        if after > 2147483647:
+            abort(400, "Enter one valid account ID for after.")
+    return query, after
+
+
+def directory(query, after, limit):
+    with connect() as db:
+        db.execute("SET TRANSACTION READ ONLY")
+        if limit:
+            db.execute("SET LOCAL statement_timeout = '2s'")
+        return db.execute(f"""
+            SELECT account_id, username, display_name FROM map_authors AS a
+            WHERE (%s OR account_id > %s)
+              AND (%s OR strpos(lower(username), lower(%s)) > 0
+                   OR strpos(lower(display_name), lower(%s)) > 0)
+              AND {PUBLIC_MAP}
+            ORDER BY account_id
+            LIMIT %s
+        """, (after is None, after, query is None, query, query, limit)).fetchall()
+
+
 @app.get("/v1/maps")
 def maps():
     """For search, repeat q with after=<last account_id> to get the next 25 matches."""
-    queries = request.args.getlist("q")
-    cursors = request.args.getlist("after")
-    if cursors and not queries:
-        abort(400, "Include a map search term (q) with after.")
-    if queries:
-        if len(queries) != 1 or len(queries[0]) > 64:
-            abort(400, "Enter one map search term (1–64 characters).")
-        query = queries[0].strip()
-        if not query or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in queries[0]):
-            abort(400, "Enter one map search term (1–64 characters).")
-        after = None
-        if cursors:
-            if len(cursors) != 1 or not re.fullmatch(r"[1-9][0-9]{0,9}", cursors[0]):
-                abort(400, "Enter one valid account ID for after.")
-            after = int(cursors[0])
-            if after > 2147483647:
-                abort(400, "Enter one valid account ID for after.")
+    query, after = directory_filters()
+    return {"maps": directory(query, after, 25 if query else None)}
+
+
+def comparison():
+    values = request.args.getlist("ids")
+    if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]{0,9}(?:,[1-9][0-9]{0,9}){0,2}", values[0]):
+        abort(400, "Choose one to three maps.")
+    ids = [int(value) for value in values[0].split(",")]
+    if len(set(ids)) != len(ids) or max(ids) > 2147483647:
+        abort(400, "Choose distinct valid maps.")
     with connect() as db:
-        if queries:
-            db.execute("SET TRANSACTION READ ONLY")
-            db.execute("SET LOCAL statement_timeout = '2s'")
-            authors = db.execute("""
-                SELECT account_id, username, display_name FROM map_authors AS a
-                WHERE (%s OR account_id > %s)
-                  AND (strpos(lower(username), lower(%s)) > 0
-                    OR strpos(lower(display_name), lower(%s)) > 0)
-                  AND (display_name IS NOT NULL
-                    OR EXISTS (SELECT 1 FROM map_levels WHERE author_id = a.account_id)
-                    OR EXISTS (SELECT 1 FROM map_towers WHERE author_id = a.account_id))
-                ORDER BY account_id
-                LIMIT 25
-            """, (after is None, after, query, query)).fetchall()
-        else:
-            authors = db.execute("""
-                SELECT account_id, username, display_name FROM map_authors AS a
-                WHERE display_name IS NOT NULL
-                   OR EXISTS (SELECT 1 FROM map_levels WHERE author_id = a.account_id)
-                   OR EXISTS (SELECT 1 FROM map_towers WHERE author_id = a.account_id)
-                ORDER BY account_id
-            """).fetchall()
-    return {"maps": authors}
+        db.execute("SET TRANSACTION READ ONLY")
+        db.execute("SET LOCAL statement_timeout = '2s'")
+        rows = db.execute(f"""
+            SELECT account_id, username, display_name,
+                (SELECT count(*) FROM map_levels WHERE author_id = a.account_id) AS levels,
+                (SELECT count(*) FROM map_towers WHERE author_id = a.account_id) AS towers
+            FROM map_authors AS a
+            WHERE a.account_id = ANY(%s::integer[]) AND {PUBLIC_MAP}
+        """, (ids,)).fetchall()
+    return sorted(rows, key=lambda row: ids.index(row["account_id"]))
+
+
+@app.get("/v1/maps/compare")
+def compare_maps():
+    return {"maps": comparison()}, {"Cache-Control": "no-store"}
+
+
+@app.get("/maps")
+def workspace():
+    query, after = directory_filters(browse=True)
+    shared = comparison() if "ids" in request.args else None
+    rows = directory(query, after, 26) if shared is None else []
+    return render_template("maps.html", rows=rows[:25], query=query, after=after,
+                           more=len(rows) > 25, shared=shared), {
+        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": "default-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+    }
 
 
 @app.post("/v1/towers")

@@ -95,6 +95,23 @@ with tempfile.TemporaryDirectory(prefix="gap-maps-qa-") as t:
                      "/v1/maps?q=%00", "/v1/maps?q=%09a","/v1/maps?q=a%0A",
                      "/v1/maps?q="+("x"*65)):
             assert after.get(path).status_code==400,path
+        page=after.get("/maps?q=Archive")
+        assert page.status_code==200 and b'q=Archive&amp;after=124' in page.data
+        assert b'Archive 25' not in page.data
+        last=after.get("/maps?q=Archive&after=124")
+        assert b'Archive 25' in last.data and b'Next maps' not in last.data
+        assert b'No maps found' in after.get("/maps?q=nonexistent").data
+        for path in ("/maps?ids=", "/v1/maps/compare?ids="):
+            for invalid in ("", "1,1", "1,3,4,5", "0", "-1", "2147483648", "a", "1&ids=3"):
+                assert after.get(path+invalid).status_code==400,invalid
+            hidden=after.get(path+"2")
+            unknown=after.get(path+"999")
+            assert hidden.status_code==200 and hidden.data==unknown.data
+            assert b"alphaHidden" not in hidden.data
+        compared=after.get("/v1/maps/compare?ids=6,2,3").json["maps"]
+        assert compared==[
+            dict(account_id=6, username="OnlyLevel", display_name=None, levels=1, towers=0),
+            dict(account_id=3, username="EchoPlayer", display_name=None, levels=0, towers=1)]
         assert after.post("/v1/map-name",json={"name":"Synthetic"}).status_code==503
 
         # Also prove search itself makes the transaction read-only with writes globally enabled.
@@ -118,6 +135,20 @@ with tempfile.TemporaryDirectory(prefix="gap-maps-qa-") as t:
         assert legacy.data==after.get("/v1/maps").data
         if before:
             assert len(before.get("/v1/maps?q=nonexistent").json["maps"])>25
+        # Optional real-browser checks using a Python interpreter with Playwright installed.
+        if browser_python := os.environ.get("FIXTURE_BROWSER_PYTHON"):
+            from threading import Thread
+            from werkzeug.serving import make_server
+            with psycopg.connect(host="127.0.0.1", port=port, user="fixture_admin", dbname="postgres") as c:
+                c.execute("INSERT INTO map_authors(account_id, username, display_name) VALUES (8,%s,%s)",
+                          ('<svg onload="alert(1)">', '<img src=x onerror="alert(2)">'))
+            with make_server("127.0.0.1", 0, patch.app) as http:
+                Thread(target=http.serve_forever, daemon=True).start()
+                try:
+                    subprocess.run([browser_python, root/"tests"/"shortlist_browser.py",
+                                    str(http.server_port)], check=True, timeout=60)
+                finally:
+                    http.shutdown()
         print("PASS: real PG18 + exact Flask routes; legacy bytes unchanged, literal filters, hidden row excluded, limit 25, read-only transaction and 2s timeout, seven invalid queries rejected")
     finally:
         command(server/"pg_ctl","-D",pg,"-m","fast","-w","stop")
