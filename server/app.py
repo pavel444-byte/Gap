@@ -202,13 +202,15 @@ def catalog():
 def maps():
     """For search, repeat q with after=<last account_id> to get the next 25 matches."""
     queries = request.args.getlist("q")
+    cursors = request.args.getlist("after")
+    if cursors and not queries:
+        abort(400, "Include a map search term (q) with after.")
     if queries:
         if len(queries) != 1 or len(queries[0]) > 64:
             abort(400, "Enter one map search term (1–64 characters).")
         query = queries[0].strip()
         if not query or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in queries[0]):
             abort(400, "Enter one map search term (1–64 characters).")
-        cursors = request.args.getlist("after")
         after = None
         if cursors:
             if len(cursors) != 1 or not re.fullmatch(r"[1-9][0-9]{0,9}", cursors[0]):

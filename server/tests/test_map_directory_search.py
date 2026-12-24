@@ -80,6 +80,11 @@ with tempfile.TemporaryDirectory(prefix="gap-maps-qa-") as t:
         assert first==list(range(100,125))
         second=search(" Archive ",first[-1])
         assert first+second==list(range(100,130))
+        # A direct next-page URL missing q must not fall back to the entire directory.
+        for cursor in (str(first[-1]), "", "bad", "1&after=2"):
+            response=after.get("/v1/maps?after="+cursor)
+            assert response.status_code==400, (cursor, response.status_code)
+            assert response.json=={"error":"Include a map search term (q) with after."}
         assert search("Archive",second[-1])==[]
         assert search("Archive",2147483647)==[]
         assert search("alpha",1)==[5]
