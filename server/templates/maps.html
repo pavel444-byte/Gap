@@ -42,12 +42,23 @@
   </form>
   {% if query or after %}<p><a href="/maps#results">All maps</a>
     {% if after and query %} · <a href="{{ url_for('workspace', q=query) }}#results">First results</a>{% endif %}</p>{% endif %}
+  {% if rows %}
+    <div class="bar">
+      <button id="discover" hidden>Discover a map</button>
+      <small>Random pick from this page of results</small>
+    </div>
+    <p id="discovery" role="status"></p>
+  {% elif search_error %}
+    <p role="alert">{{ search_error }} <a href="/maps#results">Browse all maps</a></p>
+  {% else %}
+    <p>No maps found. Try another name or creator.</p>
+  {% endif %}
   {% for item in rows %}
     <div class="row">
       <div><b>{{ item.display_name or item.username }}</b><small>By {{ item.username }}</small></div>
       <button data-id="{{ item.account_id }}" disabled>+ Add</button>
     </div>
-  {% else %}<p>No maps found. Try another name or creator.</p>{% endfor %}
+  {% endfor %}
   {% if more %}<a class="next" href="{{ url_for('workspace', q=query, after=rows[-1].account_id) }}#results">Next maps →</a>{% endif %}
   {% endif %}
 </main>

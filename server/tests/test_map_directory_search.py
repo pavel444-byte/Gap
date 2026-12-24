@@ -101,6 +101,13 @@ with tempfile.TemporaryDirectory(prefix="gap-maps-qa-") as t:
         last=after.get("/maps?q=Archive&after=124")
         assert b'Archive 25' in last.data and b'Next maps' not in last.data
         assert b'No maps found' in after.get("/maps?q=nonexistent").data
+        assert b'id="discover"' in last.data
+        for path in ("/maps?q=alphaHidden", "/maps?q=Archive&after=129", "/maps?ids=1"):
+            assert b'id="discover"' not in after.get(path).data
+        for path in ("/maps?q=a&q=b", "/maps?q="+"x"*65, "/maps?after=bad"):
+            invalid_page=after.get(path)
+            assert invalid_page.status_code==400 and b'Browse all maps' in invalid_page.data
+            assert b'id="discover"' not in invalid_page.data
         broken=after.get("/maps?ids=1,")
         assert broken.status_code==400 and broken.mimetype=="text/html"
         assert b'comparison link is invalid' in broken.data and b'href="/maps">Open my shortlist</a>' in broken.data

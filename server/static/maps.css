@@ -26,6 +26,7 @@ input { width:100%; min-width:0; background:#111e34; }
 button:hover,.next:hover { border-color:#81f1d2; filter:brightness(1.15); }
 button:disabled { opacity:.55; cursor:default; }
 :focus-visible { outline:3px solid #ffca63; outline-offset:3px; }
+.row[hidden] { display:none; }
 .row { padding:16px 0; border-bottom:1px solid #28374e; overflow-wrap:anywhere; }
 .next { display:inline-block; margin-top:20px; text-decoration:none; }
 @media(max-width:680px) {
@@ -33,3 +34,6 @@ button:disabled { opacity:.55; cursor:default; }
   article { padding:12px; }
   button { padding:10px 12px; }
 }
+#discover { border-color:#81f1d2; color:#81f1d2; }
+#discovery { overflow-wrap:anywhere; }
+.row.pick { padding:16px; border-radius:12px; background:#192741; border-left:4px solid #81f1d2; }

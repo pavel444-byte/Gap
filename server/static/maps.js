@@ -161,3 +161,50 @@ if (cards) {
     }
   };
 }
+
+const discover = document.querySelector("#discover");
+if (discover) {
+  const message = document.querySelector("#discovery");
+  let previous;
+  discover.hidden = false;
+  discover.onclick = async () => {
+    if (discover.hasAttribute("aria-busy")) return;
+    const candidates = buttons.filter(button => !button.closest(".row").hidden);
+    const choices = candidates.length > 1 ? candidates.filter(button => button !== previous) : candidates;
+    const button = choices[Math.floor(Math.random() * choices.length)];
+    const row = button.closest(".row");
+    previous?.closest(".row").classList.remove("pick");
+    discover.setAttribute("aria-busy", "true");
+    message.textContent = "Checking this map…";
+    try {
+      // Recheck visibility and metadata before highlighting a possibly stale result.
+      const [map] = await load([Number(button.dataset.id)]);
+      if (!map || row.querySelector("b").textContent !== (map.display_name || map.username) ||
+          row.querySelector("small").textContent !== "By " + map.username) {
+        row.hidden = true;
+        if (candidates.length === 1) {
+          discover.disabled = true;
+          message.textContent = "These results have changed. Refresh or search again.";
+        } else {
+          message.textContent = "This result has changed. Try another map.";
+        }
+        return;
+      }
+      previous = button;
+      message.after(row);
+      row.classList.add("pick");
+      const name = map.display_name || map.username;
+      const term = document.querySelector("input[name=q]").defaultValue.toLowerCase();
+      const reason = term
+        ? (map.username.toLowerCase().includes(term) ? "Creator matches your search" : "Map name matches your search")
+        : "Random pick from this page";
+      message.textContent = `${reason} · ${name} · Levels ${map.levels} · Towers ${map.towers}`;
+      discover.textContent = candidates.length > 1 ? "Pick another map" : "Check map again";
+    } catch {
+      message.textContent = "Could not check this map. Try again.";
+      discover.textContent = "Retry discovery";
+    } finally {
+      discover.removeAttribute("aria-busy");
+    }
+  };
+}
