@@ -19,12 +19,17 @@ with sync_playwright() as playwright:
         return other.evaluate("JSON.parse(localStorage.getItem('the-map.shortlist.v1'))")
 
     save([1])
-    page.route("**/compare?ids=1", lambda route: route.fulfill(status=503), times=1)
+    page.route("**/compare?ids=1", lambda route: route.fulfill(status=503), times=2)
     page.goto(url)
     expect(page.locator("#status")).to_contain_text("Could not load")
     expect(page.locator("[data-id='3']")).to_be_disabled()
     assert saved() == [1]
-    page.locator("#retry").press("Enter")
+    retry = page.locator("#retry")
+    with page.expect_response("**/compare?ids=1"):
+        retry.press("Enter")
+    expect(retry).to_be_enabled()
+    expect(retry).to_be_focused()
+    page.keyboard.press("Enter")
     expect(page.locator("article")).to_have_count(1)
     expect(page.locator("[data-id='3']")).to_be_enabled()
 
