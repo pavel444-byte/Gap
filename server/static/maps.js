@@ -81,7 +81,7 @@ async function load(ids) {
 async function restore() {
   const request = ++generation;
   pending = true;
-  retry.hidden = true;
+  if (!retry.hidden) retry.setAttribute("aria-disabled", "true");
   items = [];
   render();
   snapshot = savedList();
@@ -97,6 +97,7 @@ async function restore() {
       : [];
     const restored = ids.length ? await load(ids) : [];
     if (request !== generation) return;
+    retry.hidden = true;
     items = restored;
     statusLine.textContent = items.length < ids.length ? "Some saved maps are unavailable." : "";
   } catch {
@@ -105,6 +106,7 @@ async function restore() {
     statusLine.textContent = "Could not load your shortlist. Retry before making changes.";
   } finally {
     if (request === generation) {
+      retry.removeAttribute("aria-disabled");
       pending = false;
       render();
     }
@@ -112,7 +114,9 @@ async function restore() {
 }
 
 if (cards) {
-  retry.onclick = restore;
+  retry.onclick = () => {
+    if (!pending) restore();
+  };
   window.addEventListener("pageshow", restore);
   window.addEventListener("storage", event => {
     if (event.key === key || event.key === null) restore();
