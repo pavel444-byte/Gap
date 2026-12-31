@@ -80,6 +80,7 @@ async function load(ids) {
 
 async function restore() {
   const request = ++generation;
+  let focusSelection = false;
   pending = true;
   if (!retry.hidden) retry.setAttribute("aria-disabled", "true");
   items = [];
@@ -97,6 +98,8 @@ async function restore() {
       : [];
     const restored = ids.length ? await load(ids) : [];
     if (request !== generation) return;
+    // Only move focus if it is still on the control we are about to hide.
+    focusSelection = document.activeElement === retry;
     retry.hidden = true;
     items = restored;
     statusLine.textContent = items.length < ids.length ? "Some saved maps are unavailable." : "";
@@ -109,6 +112,7 @@ async function restore() {
       retry.removeAttribute("aria-disabled");
       pending = false;
       render();
+      if (focusSelection) document.querySelector("#selection").focus();
     }
   }
 }

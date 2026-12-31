@@ -32,6 +32,25 @@ with sync_playwright() as playwright:
     page.keyboard.press("Enter")
     expect(page.locator("article")).to_have_count(1)
     expect(page.locator("[data-id='3']")).to_be_enabled()
+    expect(page.locator("#selection")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.locator("#copy")).to_be_focused()
+
+    # A delayed retry must not pull focus back from search.
+    page.route("**/compare?ids=1", lambda route: route.fulfill(status=503), times=1)
+    page.reload()
+    expect(retry).to_be_visible()
+    search = page.get_by_role("searchbox")
+
+    def move_to_search(route):
+        expect(retry).to_have_attribute("aria-disabled", "true")
+        search.focus()
+        route.continue_()
+
+    page.route("**/compare?ids=1", move_to_search, times=1)
+    retry.press("Enter")
+    expect(page.locator("article")).to_have_count(1)
+    expect(search).to_be_focused()
 
     # Hold a real response while focus or the saved selection changes.
     page.evaluate("""() => {
@@ -46,7 +65,6 @@ with sync_playwright() as playwright:
         };
     }""")
     add = page.locator("[data-id='3']")
-    search = page.get_by_role("searchbox")
     for move_focus in (False, True):
         add.press("Enter")
         expect(page.locator("body")).to_have_attribute("data-phase", "held")
